@@ -178,6 +178,24 @@ def update_last_run(state_location : Path | str = "state.txt", value: datetime =
     pass
 
 
+        
+def sleep_function(request, delay=0):
+    time.sleep(delay)
+
+def add_throttling_scythe(client: Scythe, delay_fn):
+    httpx_client = client.client     
+    httpx_client.event_hooks["request"].append(delay_fn)
+
+def remove_throttling_scythe(client: Scythe, delay_fn):
+    httpx_client = client.client
+    hooks = httpx_client.event_hooks["request"]
+    try: 
+        hook_index = hooks.index(delay_fn)
+        del hooks[hook_index]
+    except ValueError:
+        return 
+    #httpx_client.event_hooks["request"]
+
 def authenticate_scythe(client: Scythe, config:dict) -> Scythe:
     """
     Add auth information to underlying httpx client in 
@@ -335,7 +353,7 @@ def extract_filename(response):
     filename = os.path.basename(str(response.url))
     return filename
 
-def get_web_resource(uri) -> (str, str):
+def get_web_resource(uri, continue_on_error = False, error_file_path = "error.html") -> (str, str):
     client  = get_default_http_client()
     ret_text = None
     ret_filename = None
@@ -344,8 +362,14 @@ def get_web_resource(uri) -> (str, str):
         if response.status_code == 429:
             response = _retry_for_too_many_requests(client, uri)
         if response.status_code == 403:
+            logger.error(f"cloudflare CF-RAY {response.headers.get('cf-ray')}")
             logger.error(f"Encountered 403: Forbidden for {uri}. Try checking auth section"
                          " of config to ensure it works correctly")
+        if response.status_code > 300:
+            logger.info(response.headers)
+            with open(error_file_path, 'w') as f:
+                logger.info(f"writing error file to disc @ {error_file_path}")
+                f.write(response.text)
         response.raise_for_status()
         ret_text = response.text
         ret_filename = extract_filename(response)
@@ -353,9 +377,12 @@ def get_web_resource(uri) -> (str, str):
     except Exception as e:
         ret_text = None
         ret_filename = None
-        logger.error(f"Fetching {uri} failed due to {e}. This is fatal."
+        if not continue_on_error:
+            logger.error(f"Fetching {uri} failed due to {e}. This is fatal."
                      "Stopping....")
-        raise e
+            raise e
+        else:
+            logger.error(f"Fetching {uri} failed due to {e}. Not writing resource to disk.")
     return ret_text, ret_filename 
 
 def save_representation_file(record:OAIItem, metadata_format:str, config:dict):
@@ -379,8 +406,8 @@ def save_representation_file(record:OAIItem, metadata_format:str, config:dict):
         logger.info(f"getting uri {uri}")
         uri_type = urlparse(uri).scheme
         text, file_name = None, None
-        if uri_type in ('http', 'https'):        
-            text, file_name = get_web_resource(uri)
+        if uri_type in ('http', 'https'):
+            text, file_name = get_web_resource(uri, continue_on_error = True)
             if text is None:
                 continue
         else:
@@ -416,7 +443,7 @@ def get_identifiers(scythe, set_, config):
     set_: Optional "set=" query parameter to constrain identifiers by OAI-PMH set
     config:  
     """
-    identifiers = set()
+    identifiers = list()
     # OAI-DC is guaranteed to give exhaustive list of formats that match requirement
     
     mprefix = "oai_dc"
@@ -425,12 +452,14 @@ def get_identifiers(scythe, set_, config):
                 metadata_prefix = mprefix,
                 from_ = config["_from"],   
                 until=config["_until"], set_ = set_)
-    if config.get("limit_entries") is not None and config.get("limit_entries") != 0:
-        identifier_fetch = islice(identifier_fetch, config["limit_entries"])
+    #if config.get("limit_identifiers") is not None and config.get("limit_identifiers") != 0:
+    #    identifier_fetch = islice(identifier_fetch, config["limit_entries"])
     
     for header in identifier_fetch:
-        identifiers.add(header.identifier)
-    return identifiers
+        identifiers.append(header.identifier)
+    ret_list = identifiers
+    logger.info(f"Identifers found: {len(ret_list)}")
+    return ret_list
 
 def clear_existing_identifier(identifier, config):
     path = os.path.join(config["storage_directory"], identifier + ".pax")
@@ -468,19 +497,31 @@ def main():
     last_fetched_record = None
     try:
         with Scythe(config["base_url"]) as scythe:
+            delay_function = None
             if config.get("auth") is not None:
                 authenticate_scythe(scythe, config["auth"])
-        
+
+            if config.get("delay_identifier_fetch") is not None:
+                delay_function = partial(sleep_function, delay = config.get("delay_identifier_fetch"))
+
             set_list = [None]
+            entries_fetched = 0
 
             if config.get("sets") is not None and len(config.get("sets")) > 0:
                 set_list = config.get("sets")
             for set_ in set_list:
                 # list identifiers
+                if delay_function is not None:
+                    add_throttling_scythe(scythe, delay_function)
                 identifiers = get_identifiers(scythe, set_, config)
+                if delay_function is not None:
+                    remove_throttling_scythe(scythe, delay_function)
+                
                 formats = list(scythe.list_metadata_formats())
-
+                
                 for identifier in identifiers:
+                    if config.get("limit_entries") is not None and entries_fetched >= config.get("limit_entries"):
+                        break
                     clear_existing_identifier(identifier, config)
                     #formats = repeat_if_failed(partial(scythe.list_metadata_formats, identifier), 1)
                     record = repeat_if_failed(partial(scythe.get_record, identifier, config["metadata_format"]), 1, IdDoesNotExist)
@@ -501,6 +542,7 @@ def main():
 
                         save_metadata_record(record, mprefix, config)
                     last_fetched_record = record
+                    entries_fetched += 1
                         
                             
         if config["mode"] == "harvest":

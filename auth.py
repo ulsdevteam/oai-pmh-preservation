@@ -40,12 +40,13 @@ def login(conf, uname, passwd, basic_auth = None, error_file_path = None):
     uname_xpath = conf.login_uname_el
     passwd_xpath = conf.login_passwd_el
     form_action_xpath = conf.login_form_el
+    logging.warning(f"Fetching uri: {conf.login_uri}")
     page = client.get(conf.login_uri, headers=user_agent_headers)
     cookie = page.cookies
     content = page.text
     #print(content)
     if page.status_code == 403:
-        logging.warn("Permission denied to get login page. Most likely Cloudflare issue.")
+        logging.warning("Permission denied to get login page. Most likely Cloudflare issue.")
 
     if type(content) == bytes:
         content = content.decode("utf-8")
@@ -89,8 +90,7 @@ def login(conf, uname, passwd, basic_auth = None, error_file_path = None):
     with open("error.html", 'w') as f:
         f.write(post_ret.content.decode())
     if post_ret.status_code > 400:
-        print("Failed to successfully fetch page, error noted in error.html")
-        raise SystemExit(1)
+        raise Exception("Failed to successfully fetch page, error noted in error.html")
     #post_ret.raise_for_status()
     return {conf.send_header: post_ret.headers[conf.gather_header]}
     
