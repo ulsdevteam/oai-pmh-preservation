@@ -192,7 +192,9 @@ def remove_throttling_scythe(client: Scythe, delay_fn):
     try: 
         hook_index = hooks.index(delay_fn)
         del hooks[hook_index]
+        logger.info("Delay successfully removed!")
     except ValueError:
+        logger.warning("Delay still activated")
         return 
     #httpx_client.event_hooks["request"]
 
@@ -452,8 +454,8 @@ def get_identifiers(scythe, set_, config):
                 metadata_prefix = mprefix,
                 from_ = config["_from"],   
                 until=config["_until"], set_ = set_)
-    #if config.get("limit_identifiers") is not None and config.get("limit_identifiers") != 0:
-    #    identifier_fetch = islice(identifier_fetch, config["limit_entries"])
+    if config.get("limit_identifiers") is not None and config.get("limit_identifiers") != 0:
+        identifier_fetch = islice(identifier_fetch, config["limit_identifiers"])
     
     for header in identifier_fetch:
         identifiers.append(header.identifier)
@@ -520,6 +522,7 @@ def main():
                 formats = list(scythe.list_metadata_formats())
                 
                 for identifier in identifiers:
+                    logger.warning(f"Entry number {entries_fetched}")
                     if config.get("limit_entries") is not None and entries_fetched >= config.get("limit_entries"):
                         break
                     clear_existing_identifier(identifier, config)

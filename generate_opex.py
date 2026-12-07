@@ -5,6 +5,7 @@ import lxml.etree as etree
 import opex_parser
 import os
 import tomllib as toml
+import logging
 
 def load_config(conf_path):
     """
