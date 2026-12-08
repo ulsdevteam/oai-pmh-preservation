@@ -327,7 +327,7 @@ def get_default_http_client():
     # return an authenticated httpx client
     if request_client is not None:
         return request_client
-    return httpx # placeholder: replace with authenticated client
+    return httpx.Client() # placeholder: replace with authenticated client
         
 
 def _retry_for_too_many_requests(client, url, retry_time = 1):
@@ -433,8 +433,32 @@ def save_representation_file(record:OAIItem, metadata_format:str, config:dict):
     return True
         
 
+def client_set_timeout(client: httpx.Client, timeout_params: dict | None):
+    if timeout_params is None:
+        logger.info(f"Timeout parameter not provided. Current timeout is {client.timeout}")
+        return
+    timeout_params_specified = timeout_params.keys() & {"connect", "read", "write", "pool"}
+    timeout_params_filtered = dict((k, timeout_params[k]) for k in timeout_params_specified)
+    if "default" in timeout_params:
+        client.timeout = httpx.Timeout(timeout_params["default"], **timeout_params_filtered)
+    else:
+        client.timeout = httpx.Timeout(**timeout_params_filtered)
+    logger.info(f"Using timeout {client.timeout}")
+    # write param skipped as no POST requests sent using
 
-    
+def get_last_fetch_time(identifier, storage_dir):
+    record_path = os.path.join(storage_dir, identifier + ".pax")
+    fetch_time_path = os.path.join(record_path, ".OAI_DATESTAMP")
+    if not os.path.exists(fetch_time_path):
+        return None
+    with open(fetch_time_path) as f:
+        return datetime.fromisoformat(f.read().strip())
+
+def set_last_fetch_time(identifier, datestamp, storage_dir):
+    record_path = os.path.join(storage_dir, identifier + ".pax")
+    fetch_time_path = os.path.join(record_path, ".OAI_DATESTAMP")
+    with open(fetch_time_path, 'w') as f:
+        f.write(datestamp.isoformat())
 def get_identifiers(scythe, set_, config):
     """
     Do a "GetIdentifiers" request using using config parameters,
@@ -458,7 +482,8 @@ def get_identifiers(scythe, set_, config):
         identifier_fetch = islice(identifier_fetch, config["limit_identifiers"])
     
     for header in identifier_fetch:
-        identifiers.append(header.identifier)
+        datestamp = datetime.fromisoformat(header.datestamp)
+        identifiers.append((datestamp, header.identifier))
     ret_list = identifiers
     logger.info(f"Identifers found: {len(ret_list)}")
     return ret_list
@@ -511,6 +536,8 @@ def main():
 
             if config.get("sets") is not None and len(config.get("sets")) > 0:
                 set_list = config.get("sets")
+            
+            client_set_timeout(get_default_http_client(), config.get("httpx_timeout")) 
             for set_ in set_list:
                 # list identifiers
                 if delay_function is not None:
@@ -521,10 +548,14 @@ def main():
                 
                 formats = list(scythe.list_metadata_formats())
                 
-                for identifier in identifiers:
+                for datestamp, identifier in identifiers:
                     logger.warning(f"Entry number {entries_fetched}")
                     if config.get("limit_entries") is not None and entries_fetched >= config.get("limit_entries"):
                         break
+                    previously_fetched_timestamp = get_last_fetch_time(identifier, config["storage_directory"])
+                    if previously_fetched_timestamp is not None and datestamp <= previously_fetched_timestamp:
+                        logger.info(f"Identifier {identifier} has been previously fetched. Skipping.")
+                        continue # cached value is valid and need not be modified
                     clear_existing_identifier(identifier, config)
                     #formats = repeat_if_failed(partial(scythe.list_metadata_formats, identifier), 1)
                     record = repeat_if_failed(partial(scythe.get_record, identifier, config["metadata_format"]), 1, IdDoesNotExist)
@@ -544,6 +575,8 @@ def main():
                             continue
 
                         save_metadata_record(record, mprefix, config)
+                    
+                    set_last_fetch_time(identifier, datestamp, config["storage_directory"])
                     last_fetched_record = record
                     entries_fetched += 1
                         
