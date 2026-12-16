@@ -28,15 +28,12 @@ ConfigData = namedtuple('ConfigData', [
     'send_header'
 ])
     
-def login(conf, uname, passwd, basic_auth = None, error_file_path = None):
+def login(conf, uname, passwd, basic_auth = None, error_file_path = None, client = None):
     # given xpath to input element get the form field name
     if error_file_path is None:
         error_file_path = "error.html"
-    client = None
     if client is None:
         client = httpx.Client(auth = basic_auth)
-    else:
-        client = httpx.Client()
     uname_xpath = conf.login_uname_el
     passwd_xpath = conf.login_passwd_el
     form_action_xpath = conf.login_form_el

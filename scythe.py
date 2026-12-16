@@ -198,7 +198,7 @@ def remove_throttling_scythe(client: Scythe, delay_fn):
         return 
     #httpx_client.event_hooks["request"]
 
-def authenticate_scythe(client: Scythe, config:dict) -> Scythe:
+def authenticate_scythe(client: Scythe, http_client, config:dict) -> Scythe:
     """
     Add auth information to underlying httpx client in 
     scythe client. Multiple auth types can be provided in 
@@ -216,6 +216,7 @@ def authenticate_scythe(client: Scythe, config:dict) -> Scythe:
                                     config["basic"]["username"], 
                                     config["basic"]["password"])
         client.client.auth = basic_auth_var
+        http_client.auth = basic_auth_var
     for login_type in config["login_types"]:
         if login_type == "basic":
             continue
@@ -231,16 +232,11 @@ def authenticate_scythe(client: Scythe, config:dict) -> Scythe:
             )
             login_headers = login(auth_conf, config["cookie"]["username"],
                                         config["cookie"]["password"], 
-                                        basic_auth = basic_auth_var,
+                                        client = http_client,
                                         error_file_path = config.get("http_error_output"))
             logging.info(login_headers)
             client.client.headers.update(login_headers)
-    global request_client
-    if request_client is None:
-        request_client = httpx.Client()
-        request_client.auth = client.client.auth # for basic auth
-        if login_headers is not None:
-            request_client.headers.update(login_headers)
+            http_client.headers.update(login_headers)
 
     return client
 
@@ -527,8 +523,9 @@ def main():
             delay_function = None
             # add read timeout to scythe client
             client_set_timeout(scythe.client, config.get("httpx_timeout"))
+            client_set_timeout(get_default_http_client(), config.get("httpx_timeout")) 
             if config.get("auth") is not None:
-                authenticate_scythe(scythe, config["auth"])
+                authenticate_scythe(scythe, get_default_http_client(), config["auth"])
 
             if config.get("delay_identifier_fetch") is not None:
                 delay_function = partial(sleep_function, delay = config.get("delay_identifier_fetch"))
@@ -539,7 +536,7 @@ def main():
             if config.get("sets") is not None and len(config.get("sets")) > 0:
                 set_list = config.get("sets")
             
-            client_set_timeout(get_default_http_client(), config.get("httpx_timeout")) 
+            
             for set_ in set_list:
                 # list identifiers
                 if delay_function is not None:
@@ -555,7 +552,7 @@ def main():
                     if config.get("limit_entries") is not None and entries_fetched >= config.get("limit_entries"):
                         break
                     previously_fetched_timestamp = get_last_fetch_time(identifier, config["storage_directory"])
-                    if previously_fetched_timestamp is not None and datestamp <= previously_fetched_timestamp:
+                    if previously_fetched_timestamp is not None and datestamp <= previously_fetched_timestamp: # online <= local
                         logger.info(f"Identifier {identifier} has been previously fetched. Skipping.")
                         continue # cached value is valid and need not be modified
                     clear_existing_identifier(identifier, config)
