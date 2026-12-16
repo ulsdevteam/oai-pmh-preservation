@@ -34,6 +34,7 @@ def login(conf, uname, passwd, basic_auth = None, error_file_path = None, client
         error_file_path = "error.html"
     if client is None:
         client = httpx.Client(auth = basic_auth)
+    logging.info(f"httpx timeout used is : {client.timeout}")
     uname_xpath = conf.login_uname_el
     passwd_xpath = conf.login_passwd_el
     form_action_xpath = conf.login_form_el

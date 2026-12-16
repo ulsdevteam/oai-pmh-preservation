@@ -321,9 +321,10 @@ def extract_file_uris(record_xml: str | bytes, xpath_expr:str, ns_dict:str) -> l
 
 def get_default_http_client():
     # return an authenticated httpx client
-    if request_client is not None:
-        return request_client
-    return httpx.Client() # placeholder: replace with authenticated client
+    global request_client
+    if request_client is None:
+        request_client = httpx.Client()
+    return request_client
         
 
 def _retry_for_too_many_requests(client, url, retry_time = 1):
