@@ -525,6 +525,8 @@ def main():
     try:
         with Scythe(config["base_url"]) as scythe:
             delay_function = None
+            # add read timeout to scythe client
+            client_set_timeout(scythe.client, config.get("httpx_timeout"))
             if config.get("auth") is not None:
                 authenticate_scythe(scythe, config["auth"])
 
